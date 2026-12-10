@@ -1,59 +1,75 @@
 # opencode-checkpoint
 
-opencode 에이전트 응답 완료(`session.idle`)마다 작업 브랜치를 건드리지 않고 `opencode/checkpoints` 별도 브랜치에 스냅샷을 저장하는 플러그인입니다.
+An [opencode](https://opencode.ai) plugin that automatically snapshots your working tree after every agent response — without touching your working branch. Roll back to any prior user-message state in seconds.
 
-## 동작 방식
+## Features
 
-- **자동 저장**: 에이전트 응답이 완료될 때마다(`session.idle`) 현재 워킹트리 상태를 `opencode/checkpoints` 브랜치에 커밋으로 저장
-- **브랜치 보호**: 작업 브랜치의 index/HEAD는 전혀 건드리지 않음
-- **원자적 대기**: tool 실행 전 진행 중인 checkpoint 커밋이 완료될 때까지 대기
-- **히스토리 추적**: 사용자 메시지 전송 시점의 SHA를 기록 (최대 50개)
+- **Auto-snapshot** — saves the full working-tree state to a separate `opencode/checkpoints` branch on every `session.idle` event
+- **Non-destructive** — never modifies your working branch's index or HEAD; uses `git commit-tree` directly
+- **Atomic writes** — tool execution waits for any in-progress checkpoint commit before proceeding
+- **History tracking** — records the checkpoint SHA at the time of each user message (up to 50 entries)
+- **Restore tool** — `restore_checkpoint` lets the agent roll back N steps, leaving changes as an unstaged diff
+- **List tool** — `list_checkpoints` shows the 10 most recent checkpoints with timestamps
 
-## 설치
+## Installation
 
-플러그인 파일을 프로젝트의 `.opencode/plugins/` 디렉터리에 복사합니다:
-
-```bash
-cp opencode-checkpoint.js .opencode/plugins/opencode-checkpoint.js
-```
-
-또는 글로벌 설정:
+### Project-level
 
 ```bash
-cp opencode-checkpoint.js ~/.config/opencode/plugins/opencode-checkpoint.js
+mkdir -p .opencode/plugin
+cp opencode-checkpoint.js .opencode/plugin/opencode-checkpoint.js
 ```
 
-## 사용법
+### Global
 
-### restore_checkpoint 도구
-
-에이전트에게 다음과 같이 요청합니다:
-
-```
-직전 메시지 시점으로 코드를 되돌려줘
+```bash
+mkdir -p ~/.config/opencode/plugin
+cp opencode-checkpoint.js ~/.config/opencode/plugin/opencode-checkpoint.js
 ```
 
-또는 steps 파라미터로 여러 단계 전으로:
+Restart opencode to activate the plugin.
+
+## Usage
+
+### Restore a checkpoint
+
+Ask the agent in natural language:
 
 ```
-3단계 전 시점으로 코드를 되돌려줘
+Roll back to the state before your last change.
 ```
 
-### list_checkpoints 도구
-
-저장된 checkpoint 목록 확인:
+Or go back multiple steps:
 
 ```
-저장된 checkpoint 목록 보여줘
+Revert to 3 steps ago.
 ```
 
-## 제공 도구
+### List saved checkpoints
 
-| 도구 | 설명 |
-|------|------|
-| `restore_checkpoint` | 지정한 단계 전 사용자 메시지 시점의 코드로 복원 |
-| `list_checkpoints` | 저장된 checkpoint 목록 조회 (최근 10개) |
+```
+Show me the saved checkpoints.
+```
 
-## 기술 세부사항
+### Available tools
 
-checkpoint 저장 시 `git commit-tree`를 직접 사용하므로 작업 브랜치에는 영향이 없습니다. 복원 후 변경사항은 `git diff`로 확인할 수 있으며, `git log`는 오염되지 않습니다.
+| Tool | Description |
+|------|-------------|
+| `restore_checkpoint` | Restore the working tree to the state at a prior user message. Accepts an optional `steps` parameter (default `1`). |
+| `list_checkpoints` | List the 10 most recent saved checkpoints with timestamps and short SHAs. |
+
+## How It Works
+
+On every `session.idle` event the plugin:
+
+1. Stages all changes with `git add -A`
+2. Writes a tree object with `git write-tree`
+3. Creates a commit object with `git commit-tree` (no branch switch required)
+4. Updates `refs/heads/opencode/checkpoints` to the new commit
+5. Resets the index back to HEAD — leaving your working branch completely untouched
+
+Restoring a checkpoint reads the tree from the target commit, applies it to the index and working tree with `git read-tree` + `git checkout-index`, then resets the index back to HEAD so all changes appear as an ordinary unstaged diff.
+
+## License
+
+MIT
